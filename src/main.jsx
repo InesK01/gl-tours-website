@@ -1,3 +1,4 @@
+import { supabase } from './supabase';
 import React, { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -73,6 +74,9 @@ function App() {
   const [selectedTour, setSelectedTour] = useState(null);
   const [mobileMenu, setMobileMenu] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [bookingLoading, setBookingLoading] = useState(false);
+  const [bookingError, setBookingError] = useState('');
+  const [emailWarning, setEmailWarning] = useState('');
   const [saved, setSaved] = useState([]);
 
   const visibleTours = useMemo(() => tours.filter(tour => {
@@ -89,10 +93,87 @@ function App() {
 
   const toggleSaved = (id) => setSaved(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
 
-  const submitBooking = (e) => {
-    e.preventDefault();
+
+const submitBooking = async (e) => {
+  e.preventDefault();
+
+  if (!selectedTour || bookingLoading) return;
+
+  setBookingLoading(true);
+  setBookingError('');
+  setEmailWarning('');
+
+  try {
+    const formData = new FormData(e.currentTarget);
+
+    const booking = {
+      tour_id: selectedTour.id,
+      tour_title: selectedTour.title,
+      preferred_date: formData.get('preferred_date'),
+      guests: formData.get('guests'),
+      full_name: formData.get('full_name'),
+      email: formData.get('email'),
+      whatsapp: formData.get('whatsapp')
+        ? `${formData.get('whatsapp_country_code')} ${formData.get('whatsapp').trim()}`
+        : null,
+      notes: formData.get('notes') || null,
+      status: 'pending'
+    };
+
+    // 1. Save booking in Supabase
+    const { error } = await supabase
+      .from('bookings')
+      .insert([booking]);
+
+    if (error) {
+      console.error('Booking error:', error);
+      setBookingError('Something went wrong. Please try again.');
+      return;
+    }
+
+    // 2. Show booking success
     setSubmitted(true);
-  };
+
+    // 3. Send notification email
+    try {
+      const { error: emailError } = await supabase.functions.invoke(
+        'send-booking-email',
+        {
+          body: { booking }
+        }
+      );
+
+      if (emailError) {
+        console.error('Email error:', emailError);
+        setEmailWarning(
+          'Your booking was saved, but the notification email could not be sent.'
+        );
+      }
+    } catch (emailError) {
+      console.error('Email request failed:', emailError);
+      setEmailWarning(
+        'Your booking was saved, but the notification email could not be sent.'
+      );
+    }
+
+  } catch (error) {
+    console.error('Unexpected booking error:', error);
+    setBookingError('Connection problem. Please try again.');
+
+  } finally {
+    setBookingLoading(false);
+  }
+
+  if (error) {
+    console.error('Booking error:', error);
+    setBookingError(
+      'Something went wrong. Please try again.'
+    );
+    return;
+  }
+
+  setSubmitted(true);
+};
 
   return (
     <div className="site-shell">
@@ -171,7 +252,7 @@ function App() {
             </article>)}
           </div>
           {visibleTours.length === 0 && <div className="empty-state">No experiences found. Try another search or category.</div>}
-          <p className="price-note">*Displayed prices are illustrative starting prices for this demo. Final availability and pricing must be confirmed before payment.</p>
+          <p className="price-note">*Prices are starting prices. Final pricing depends on availability and group size.</p>
         </section>
 
         <section className="manifesto" id="about">
@@ -203,7 +284,7 @@ function App() {
           <div className="faq-intro"><div className="eyebrow"><span /> GOOD TO KNOW</div><h2>Questions?<br /><em>We’re here.</em></h2><p>Everything should feel clear before you book. If you can’t find your answer, send us a message.</p><a className="text-link" href="#contact">Ask us anything <ArrowRight size={17} /></a></div>
           <div className="faq-list">
             <details><summary>Are the tours private or shared?<ChevronDown /></summary><p>It depends on the experience. Each tour listing describes the typical group format. Ask us if you prefer a private experience.</p></details>
-            <details><summary>How do I know the final price?<ChevronDown /></summary><p>Prices shown on this starter website are examples. Before any payment, we will confirm your date, group size, inclusions and final price in writing.</p></details>
+            <details><summary>How do I know the final price?<ChevronDown /></summary><p>We will confirm your date, group size, included services and final price with you in writing before any payment is made.</p></details>
             <details><summary>Where do we meet?<ChevronDown /></summary><p>The meeting point depends on the tour. The Rocinha example starts at São Conrado Metro Station near the Rocinha exit. Other details are confirmed before booking.</p></details>
             <details><summary>What if I need to change my plans?<ChevronDown /></summary><p>Cancellation and rescheduling terms should be shared with you before payment. Ask us for the policy that applies to your selected experience.</p></details>
             <details><summary>Can you help plan a custom trip?<ChevronDown /></summary><p>Yes. Share your dates, interests and group size and we can discuss a personalised itinerary around Rio and other Brazilian destinations.</p></details>
@@ -212,7 +293,7 @@ function App() {
 
         <section className="contact-section" id="contact">
           <div><div className="eyebrow light"><span /> YOUR BRAZIL STORY STARTS HERE</div><h2>Have something<br /><em>in mind?</em></h2><p>Tell us what you’d love to experience. We’ll help you find the right way to explore Brazil.</p></div>
-          <div className="contact-card"><span className="contact-card-icon"><MessageCircle /></span><h3>Talk to a local</h3><p>Questions about a tour, dates or a custom plan? Get in touch before you book.</p><a className="button button-lime full" href="https://wa.me/" target="_blank" rel="noreferrer">Message us on WhatsApp <ArrowRight size={17} /></a><small>Update the WhatsApp link with your business number before launch.</small></div>
+          <div className="contact-card"><span className="contact-card-icon"><MessageCircle /></span><h3>Talk to a local</h3><p>Questions about a tour, dates or a custom plan? Get in touch before you book.</p><a className="button button-lime full" href="https://wa.me/message/XC4RCHVYZBUNP1" target="_blank" rel="noreferrer">Message us on WhatsApp <ArrowRight size={17} /> </a> </div>
         </section>
       </main>
 
@@ -231,19 +312,135 @@ function App() {
             <div className="modal-body">
               <div className="eyebrow"><span /> EXPERIENCE REQUEST</div><h2 id="booking-title">{selectedTour.title}</h2><p className="modal-description">{selectedTour.description}</p>
               <div className="modal-facts"><span><Clock3 size={15} /> {selectedTour.duration}</span><span><MapPin size={15} /> {selectedTour.city}</span><span><Users size={15} /> {selectedTour.group}</span></div>
-              <h4>What’s included (example)</h4><ul className="includes-list">{selectedTour.includes.map(item => <li key={item}><Check size={15} /> {item}</li>)}</ul>
+              <h4>What’s included </h4><ul className="includes-list">{selectedTour.includes.map(item => <li key={item}><Check size={15} /> {item}</li>)}</ul>
               <div className="meeting-note"><MapPin size={16} /><span><strong>Meeting point</strong>{selectedTour.meeting}</span></div>
               <form onSubmit={submitBooking} className="booking-form">
-                <div className="form-row"><label>Preferred date<input type="date" required min={new Date().toISOString().split('T')[0]} /></label><label>Guests<select defaultValue="2" required><option value="1">1 guest</option><option value="2">2 guests</option><option value="3">3 guests</option><option value="4">4 guests</option><option value="5+">5+ guests</option></select></label></div>
-                <label>Your name<input type="text" placeholder="Full name" required /></label>
-                <div className="form-row"><label>Email address<input type="email" placeholder="you@example.com" required /></label><label>WhatsApp (optional)<input type="tel" placeholder="+55 ..." /></label></div>
-                <label>Anything we should know? <textarea placeholder="Questions, preferences, hotel area, accessibility needs..." rows="3" /></label>
-                <div className="price-summary"><span>Illustrative starting price</span><strong>{money(selectedTour.price)} <small>/ person</small></strong></div>
-                <p className="form-disclaimer">This demo form does not send or store your request and does not take payment. Availability and final price must be confirmed.</p>
-                <button className="button button-dark full" type="submit">Preview booking request <ArrowRight size={17} /></button>
+
+                <div className="form-row">
+                  <label>
+                    Preferred date
+                    <input
+                      type="date"
+                      name="preferred_date"
+                      required
+                      min={new Date().toISOString().split('T')[0]}
+                    />
+                  </label>
+
+                  <label>
+                    Guests
+                    <select name="guests" defaultValue="2" required>
+                      <option value="1">1 guest</option>
+                      <option value="2">2 guests</option>
+                      <option value="3">3 guests</option>
+                      <option value="4">4 guests</option>
+                      <option value="5+">5+ guests</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label>
+                  Your name
+                  <input
+                    type="text"
+                    name="full_name"
+                    placeholder="Full name"
+                    required
+                  />
+                </label>
+
+                <div className="form-row">
+                  <label>
+                    Email address
+                    <input
+                      type="email"
+                      name="email"
+                      placeholder="you@example.com"
+                      required
+                    />
+                  </label>
+
+                  <label>
+                    WhatsApp (optional)
+                    <div className="phone-row">
+                      <select name="whatsapp_country_code" defaultValue="+55">
+                        <option value="+55">🇧🇷 Brazil (+55)</option>
+                        <option value="+49">🇩🇪 Germany (+49)</option>
+                        <option value="+43">🇦🇹 Austria (+43)</option>
+                        <option value="+41">🇨🇭 Switzerland (+41)</option>
+                        <option value="+44">🇬🇧 United Kingdom (+44)</option>
+                        <option value="+1">🇺🇸 USA / Canada (+1)</option>
+                        <option value="+33">🇫🇷 France (+33)</option>
+                        <option value="+34">🇪🇸 Spain (+34)</option>
+                        <option value="+39">🇮🇹 Italy (+39)</option>
+                        <option value="+351">🇵🇹 Portugal (+351)</option>
+                        <option value="+31">🇳🇱 Netherlands (+31)</option>
+                        <option value="+353">🇮🇪 Ireland (+353)</option>
+                        <option value="+61">🇦🇺 Australia (+61)</option>
+                        <option value="+64">🇳🇿 New Zealand (+64)</option>
+                        <option value="+52">🇲🇽 Mexico (+52)</option>
+                        <option value="+54">🇦🇷 Argentina (+54)</option>
+                        <option value="+56">🇨🇱 Chile (+56)</option>
+                        <option value="+57">🇨🇴 Colombia (+57)</option>
+                        <option value="+27">🇿🇦 South Africa (+27)</option>
+                        <option value="+91">🇮🇳 India (+91)</option>
+                        <option value="+81">🇯🇵 Japan (+81)</option>
+                      </select>
+
+                      <input
+                        type="tel"
+                        name="whatsapp"
+                        placeholder="Phone number"
+                      />
+                    </div>
+                  </label>
+                </div>
+
+                <label>
+                  Anything we should know?
+                  <textarea
+                    name="notes"
+                    placeholder="Questions, preferences, hotel area, accessibility needs..."
+                    rows="3"
+                  />
+                </label>
+
+                <div className="price-summary">
+                  <span>Starting price</span>
+                  <strong>
+                    {money(selectedTour.price)} <small>/ person</small>
+                  </strong>
+                </div>
+
+                {bookingError && (
+                  <p style={{ color: 'red' }} role="alert">
+                    {bookingError}
+                  </p>
+                )}
+
+                <p className="form-disclaimer">
+                  Your booking request will be securely submitted.
+                  Availability and final price must be confirmed.
+                </p>
+
+                <button
+                  className="button button-dark full"
+                  type="submit"
+                  disabled={bookingLoading}
+                >
+                  {bookingLoading ? 'Sending...' : 'Send booking request'}
+                  <ArrowRight size={17} />
+                </button>
+
               </form>
+
             </div>
-          </> : <div className="success-state"><div className="success-icon"><Check /></div><div className="eyebrow"><span /> REQUEST PREVIEW</div><h2>One step closer<br /><em>to Brazil.</em></h2><p>This is a front-end demonstration. Your information has not been sent. To accept real bookings, we’ll connect this form to a secure backend and email/booking service.</p><button className="button button-dark full" onClick={() => setSelectedTour(null)}>Back to experiences</button></div>}
+          </> : <div className="success-state"><div className="success-icon"><Check /></div><div className="eyebrow"><span /> REQUEST RECEIVED</div><h2>One step closer<br /><em>to Brazil.</em></h2><p>Your booking request has been received. We’ll review availability and contact you soon to confirm the details.</p><button className="button button-dark full" onClick={() => setSelectedTour(null)}>Back to experiences</button></div>}
+          {emailWarning && (
+            <p style={{ color: 'red' }} role="alert">
+              {emailWarning}
+            </p>
+          )}
         </div>
       </div>}
     </div>
