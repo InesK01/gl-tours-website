@@ -107,6 +107,7 @@ const submitBooking = async (e) => {
     const formData = new FormData(e.currentTarget);
 
     const booking = {
+      id: crypto.randomUUID(), 
       tour_id: selectedTour.id,
       tour_title: selectedTour.title,
       preferred_date: formData.get('preferred_date'),
@@ -124,6 +125,7 @@ const submitBooking = async (e) => {
     const { error } = await supabase
       .from('bookings')
       .insert([booking]);
+      console.log('Supabase insert result:', { error, booking });
 
     if (error) {
       console.error('Booking error:', error);
@@ -163,16 +165,6 @@ const submitBooking = async (e) => {
   } finally {
     setBookingLoading(false);
   }
-
-  if (error) {
-    console.error('Booking error:', error);
-    setBookingError(
-      'Something went wrong. Please try again.'
-    );
-    return;
-  }
-
-  setSubmitted(true);
 };
 
   return (
